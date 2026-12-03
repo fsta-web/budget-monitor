@@ -5,7 +5,7 @@ import { dateTime } from '../format';
 
 const ACTION: Record<string, string> = {
   login: 'Signed in', login_failed: 'Wrong password', password_changed: 'Changed password', reset_password: 'Reset a password',
-  create: 'Added', update: 'Changed', delete: 'Deleted', upload: 'Uploaded spreadsheet',
+  create: 'Added', update: 'Changed', delete: 'Deleted', upload: 'Uploaded spreadsheet', export_pdf: 'Exported PDF report',
 };
 const ENTITY: Record<string, string> = { work_program: 'work program', user: 'user', gl_account: 'GL account' };
 
@@ -16,6 +16,7 @@ function describe(a: AuditRow): string {
     const cr = (d.created as string[] | undefined)?.length ?? 0;
     return `${d.department} ${d.year}: ${up} updated${cr ? `, ${cr} added` : ''}${d.unmatched ? `, ${d.unmatched} not matched` : ''}`;
   }
+  if (a.action === 'export_pdf') return `${(d.departments as string[] | undefined)?.join(', ') ?? ''} ${d.year} (${(d.pages as string[] | undefined)?.join(', ') ?? ''})`;
   if (a.entity === 'work_program') {
     const name = (d.name as string) ?? ((d.snapshot as { name?: string })?.name ?? '');
     const changed = d.changed ? Object.keys(d.changed as object).map((k) => k.replace(/^m(\d+)$/, 'month $1')).join(', ') : '';
@@ -43,7 +44,7 @@ export function ActivityPage() {
                 <tr key={a.id}>
                   <td className="nowrap muted small">{dateTime(a.at)}</td>
                   <td>{a.user ?? '–'}</td>
-                  <td>{ACTION[a.action] ?? a.action} {a.action !== 'upload' && !a.action.startsWith('login') && a.action !== 'password_changed' ? ENTITY[a.entity] ?? a.entity : ''}</td>
+                  <td>{ACTION[a.action] ?? a.action} {a.action !== 'upload' && a.action !== 'export_pdf' && !a.action.startsWith('login') && a.action !== 'password_changed' ? ENTITY[a.entity] ?? a.entity : ''}</td>
                   <td className="small wrap-text">{describe(a)}</td>
                 </tr>
               ))}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useApp, yearOptions } from '../state';
 import type { TypeFilter } from '../../shared/types';
-import { parseAmount, usd2 } from '../format';
+import { parseAmount, pct, usd2 } from '../format';
 
 export function YearSelect({ value, onChange, label = 'Budget year' }: { value: number; onChange: (y: number) => void; label?: string }) {
   const { meta } = useApp();
@@ -58,4 +58,12 @@ export function MoneyInput({ value, onChange, id, disabled, placeholder, invalid
       }}
     />
   );
+}
+
+/** % of RKAP as a coloured chip: green up to 80 %, amber 80–100 %, red above 100 %. */
+export function PctChip({ part, whole }: { part: number; whole: number }) {
+  if (!whole) return <span className="muted">–</span>;
+  const p = (part / whole) * 100;
+  const cls = p > 100 ? 'pct-chip over' : p >= 80 ? 'pct-chip mid' : 'pct-chip ok';
+  return <span className={cls} title={p > 100 ? 'Above RKAP' : p >= 80 ? '80–100% of RKAP' : 'Up to 80% of RKAP'}>{pct(part, whole)}</span>;
 }

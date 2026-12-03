@@ -5,9 +5,10 @@ import { useApp } from '../state';
 import type { DepartmentSummary } from '../../shared/types';
 import { pct, throughLabel, usd0, usd2 } from '../format';
 import { Pie, YearBars, type Slice } from '../components/Charts';
-import { TypeBadge, TypeChips, YearSelect } from '../components/Controls';
+import { PctChip, TypeBadge, TypeChips, YearSelect } from '../components/Controls';
 import { Kpi } from './Dashboard';
 import { Icon } from '../components/Icon';
+import { ExportButton } from '../components/ExportDialog';
 
 // Distinct colours for the work-program slices (largest first); the rest are grouped in grey.
 const SLICE_COLORS = ['#1D5FA8', '#E0892B', '#2B9C8E', '#7A5AC2', '#D4A72C', '#5B95D9', '#B4537A', '#6E8B3D'];
@@ -48,6 +49,7 @@ export function DepartmentPage() {
         <div className="toolbar">
           <YearSelect value={year} onChange={setYear} />
           <TypeChips value={type} onChange={setType} />
+          {dept && <ExportButton departmentIds={[dept.id]} />}
           {dept && canEdit(dept.id) && (
             <Link className="btn primary" to={`/work-programs?new=1&departmentId=${dept.id}`}><Icon name="plus" /> Add work program</Link>
           )}
@@ -94,17 +96,18 @@ export function DepartmentPage() {
               <h2>Work programs · {dept?.name} ({data.programs.length}) <span className="muted small">click a name to {dept && canEdit(dept.id) ? 'edit' : 'view'}</span></h2>
               <input className="search" type="search" placeholder="Search name or GL…" aria-label="Search work programs" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
-            <div className="table-wrap">
-              <table className="table">
+            <div className="table-frame" style={{ ['--dept' as string]: dept?.color ?? '#1D5FA8' }}>
+              <table className="table c">
                 <thead>
                   <tr>
-                    <th>Type</th><th>Work program</th><th>GL account</th><th className="r">RKAP</th><th className="r">WP&amp;B</th>
+                    <th className="c-no">No</th><th>Type</th><th>Work program</th><th>GL account</th><th className="r">RKAP</th><th className="r">WP&amp;B</th>
                     <th className="r">Prognosis</th><th className="r">Realization</th><th className="r">% of RKAP</th><th>Remarks</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {list.map((p) => (
-                    <tr key={p.id} className={p.realization > p.rkap ? 'over' : ''}>
+                  {list.map((p, i) => (
+                    <tr key={p.id}>
+                      <td className="c-no muted">{i + 1}</td>
                       <td><TypeBadge type={p.type} /></td>
                       <td className="wrap-text"><Link className="b" to={`/work-programs?id=${p.id}`} title={canEdit(p.departmentId) ? 'Edit' : 'View'}>{p.name}</Link></td>
                       <td className="muted">{p.glCode ?? '–'}</td>
@@ -112,12 +115,25 @@ export function DepartmentPage() {
                       <td className="r">{usd2(p.wpb)}</td>
                       <td className={p.prognosis > p.rkap ? 'r warn-text' : 'r'}>{usd2(p.prognosis)}</td>
                       <td className="r b">{usd2(p.realization)}</td>
-                      <td className="r">{pct(p.realization, p.rkap)}</td>
+                      <td className="r"><PctChip part={p.realization} whole={p.rkap} /></td>
                       <td className="muted small wrap-text">{p.remarks}</td>
                     </tr>
                   ))}
-                  {!list.length && <tr><td colSpan={9} className="muted">No work programs.</td></tr>}
+                  {!list.length && <tr><td colSpan={10} className="muted">No work programs.</td></tr>}
                 </tbody>
+                {list.length > 0 && (
+                  <tfoot>
+                    <tr>
+                      <td /><td /><td>Total{q ? ` (${list.length} shown)` : ''}</td><td />
+                      <td className="r">{usd2(list.reduce((a, p) => a + p.rkap, 0))}</td>
+                      <td className="r">{usd2(list.reduce((a, p) => a + p.wpb, 0))}</td>
+                      <td className="r">{usd2(list.reduce((a, p) => a + p.prognosis, 0))}</td>
+                      <td className="r">{usd2(list.reduce((a, p) => a + p.realization, 0))}</td>
+                      <td className="r">{pct(list.reduce((a, p) => a + p.realization, 0), list.reduce((a, p) => a + p.rkap, 0))}</td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
           </section>

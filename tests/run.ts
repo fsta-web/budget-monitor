@@ -267,6 +267,14 @@ async function main() {
     assert.equal(p.matched.length, 1); // only the program changed by the previous test differs (RKAP 16000 → 15254.9)
   });
 
+  await test('PDF exports are recorded in the activity log', async () => {
+    assert.equal((await planner.post('/api/exports', { year: 2026, type: 'ALL', departments: ['Production'], pages: ['overview', 'table'] })).status, 200);
+    assert.equal((await anon.post('/api/exports', { year: 2026 })).status, 401);
+    const log = (await admin.get('/api/audit')).data as { action: string; detail: { departments: string[] } }[];
+    const e = log.find((l) => l.action === 'export_pdf')!;
+    assert.deepEqual(e.detail.departments, ['Production']);
+  });
+
   await test('admin manages users; planner cannot', async () => {
     assert.equal((await planner.get('/api/users')).status, 403);
     const c = await admin.post('/api/users', { username: 'hsse.lead', displayName: 'HSSE Lead', role: 'editor', departmentId: meta.departments[4].id, password: 'Temporary#001' });

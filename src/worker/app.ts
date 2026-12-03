@@ -795,6 +795,17 @@ export function createApp(makeDb: (env: Env) => Db, opts: { secureCookies?: bool
     })));
   });
 
+  // ----- PDF export (the PDF is built in the browser; this only records who exported what) -----
+  app.post('/api/exports', async (c) => {
+    const user = c.get('user');
+    const b = await body(c);
+    const list = (v: unknown, max: number) => (Array.isArray(v) ? v.slice(0, max).map((x) => toText(x, 'Value', 60)) : []);
+    const detail = { year: toYear(b.year), type: typeFilter(String(b.type ?? 'ALL')), departments: list(b.departments, 10), pages: list(b.pages, 5) };
+    const s = audit(user.id, 'export_pdf', 'report', null, detail);
+    await c.get('db').query(s.text, s.params);
+    return c.json({ ok: true });
+  });
+
   app.all('/api/*', () => { throw new HttpError(404, 'Not found'); });
 
   return app;

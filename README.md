@@ -9,7 +9,8 @@ Confidential: nothing but the sign-in page is shown until a user signs in. Every
 | Screen | What it does |
 |---|---|
 | Dashboard | Totals for the selected year (and OPEX / CAPEX filter), pie of 99 FIELD RKAP by department, department table, monthly realization chart. Click a slice or a department to open it. |
-| Department page | Pie of the department's RKAP by work program, RKAP vs realization per year, full work program list. |
+| Department page | Pie of the department's RKAP by work program, RKAP vs realization per year, full work program list (style C table: tinted header, soft grid, % of RKAP chip). |
+| Export PDF | On the dashboard and each department page. A4 landscape PDF built in the browser: overview, work program table, optional monthly realization table; several departments = one file with a 99 FIELD summary first. Logo, CONFIDENTIAL, printed-by and page numbers on every page; every export is logged. |
 | Work programs | List + form panel: department, year, type, name, GL account, RKAP, WP&B, prognosis, Jan–Dec realization, remarks. Totals and % of RKAP calculate while typing. |
 | Upload spreadsheet | Download the template (filled with the web data) and upload it back. Preview before anything is saved. |
 | GL accounts | Suggestion list for the GL account field (admin edits). |

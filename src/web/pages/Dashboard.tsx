@@ -7,6 +7,8 @@ import { pct, pctNum, throughLabel, usd0 } from '../format';
 import { MonthlyBars, Pie, ProgressBar } from '../components/Charts';
 import { TypeChips, YearSelect } from '../components/Controls';
 import { Icon } from '../components/Icon';
+import { ExportButton } from '../components/ExportDialog';
+import { PctChip } from '../components/Controls';
 
 export function DashboardPage() {
   const { meta, year, setYear, type, setType } = useApp();
@@ -30,6 +32,7 @@ export function DashboardPage() {
         <div className="toolbar">
           <YearSelect value={year} onChange={setYear} />
           <TypeChips value={type} onChange={setType} />
+          <ExportButton departmentIds={meta.departments.map((d) => d.id)} />
         </div>
       </header>
       {error && <p className="error">{error}</p>}
@@ -54,8 +57,8 @@ export function DashboardPage() {
               />
               <p className="muted small">Click a slice or a department to see its work programs</p>
             </div>
-            <div className="table-wrap grow">
-              <table className="table">
+            <div className="table-frame grow">
+              <table className="table c">
                 <thead>
                   <tr>
                     <th>Department</th><th className="r">Share</th><th className="r">RKAP</th><th className="r">WP&amp;B</th>
@@ -77,7 +80,7 @@ export function DashboardPage() {
                       <td className="r">{usd0(d.wpb)}</td>
                       <td className="r">{usd0(d.prognosis)}</td>
                       <td className="r b">{usd0(d.realization)}</td>
-                      <td className="r"><span className="pcell"><ProgressBar value={pctNum(d.realization, d.rkap)} color={d.color} />{pct(d.realization, d.rkap)}</span></td>
+                      <td className="r"><span className="pcell"><ProgressBar value={pctNum(d.realization, d.rkap)} color={d.color} /><PctChip part={d.realization} whole={d.rkap} /></span></td>
                     </tr>
                   ))}
                 </tbody>
