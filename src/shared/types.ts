@@ -1,0 +1,153 @@
+// Types shared by the API (Worker) and the web app.
+
+export type Role = 'admin' | 'editor' | 'viewer';
+export type WpType = 'OPEX' | 'CAPEX';
+export type TypeFilter = 'ALL' | WpType;
+
+export interface Me {
+  id: number;
+  username: string;
+  displayName: string;
+  role: Role;
+  departmentId: number | null;
+  mustChangePassword: boolean;
+}
+
+export interface Department {
+  id: number;
+  name: string;
+  color: string;
+}
+
+export interface GlAccount {
+  code: string;
+  name: string;
+  active: boolean;
+}
+
+export interface Meta {
+  field: { id: number; name: string };
+  departments: Department[];
+  years: number[];
+  defaultYear: number;
+  glAccounts: GlAccount[];
+}
+
+export interface WorkProgram {
+  id: number;
+  departmentId: number;
+  year: number;
+  type: WpType;
+  name: string;
+  glCode: string | null;
+  rkap: number;
+  wpb: number;
+  prognosis: number;
+  /** Jan … Dec; null = not entered yet */
+  months: (number | null)[];
+  realization: number;
+  remarks: string;
+  updatedAt: string;
+  updatedBy: string | null;
+}
+
+export interface WorkProgramInput {
+  departmentId: number;
+  year: number;
+  type: WpType;
+  name: string;
+  glCode: string | null;
+  rkap: number;
+  wpb: number;
+  prognosis: number;
+  months: (number | null)[];
+  remarks: string;
+}
+
+export interface Totals {
+  rkap: number;
+  wpb: number;
+  prognosis: number;
+  realization: number;
+  count: number;
+}
+
+export interface DashboardData {
+  year: number;
+  type: TypeFilter;
+  totals: Totals & { opexRealization: number; capexRealization: number };
+  departments: (Department & Totals)[];
+  months: (number | null)[];
+  /** 1-12: last month with any realization entered, 0 if none */
+  lastMonth: number;
+}
+
+export interface DepartmentSummary {
+  department: Department;
+  year: number;
+  type: TypeFilter;
+  totals: Totals;
+  fieldRkap: number;
+  lastMonth: number;
+  programs: WorkProgram[];
+  yearly: { year: number; rkap: number; realization: number; lastMonth: number }[];
+}
+
+/** One data row read from an uploaded spreadsheet. Missing / null values mean "leave unchanged". */
+export interface UploadRow {
+  row: number;
+  name: string;
+  type?: string | null;
+  glCode?: string | null;
+  rkap?: number | null;
+  wpb?: number | null;
+  prognosis?: number | null;
+  months?: (number | null)[];
+  remarks?: string | null;
+}
+
+export interface UploadRequest {
+  year: number;
+  departmentId: number;
+  addNew: boolean;
+  rows: UploadRow[];
+}
+
+export interface UploadChange {
+  field: string;
+  label: string;
+  from: string | number | null;
+  to: string | number | null;
+}
+
+export interface UploadPlan {
+  matched: { row: number; id: number; name: string; changes: UploadChange[]; warnings: string[] }[];
+  unchanged: { row: number; name: string }[];
+  created: { row: number; name: string; warnings: string[] }[];
+  unmatched: { row: number; name: string }[];
+  errors: { row: number; name: string; message: string }[];
+}
+
+export interface UserRow {
+  id: number;
+  username: string;
+  displayName: string;
+  role: Role;
+  departmentId: number | null;
+  active: boolean;
+  mustChangePassword: boolean;
+  lockedUntil: string | null;
+  createdAt: string;
+}
+
+export interface AuditRow {
+  id: number;
+  at: string;
+  user: string | null;
+  action: string;
+  entity: string;
+  entityId: string | null;
+  detail: Record<string, unknown>;
+}
+
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
