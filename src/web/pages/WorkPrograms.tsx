@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, ApiError, qs } from '../api';
 import { useApp, yearOptions } from '../state';
@@ -63,6 +63,15 @@ export function WorkProgramsPage() {
   };
 
   const panelOpen = isNew || selectedId != null;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const lastSelected = useRef<number | null>(null);
+  if (selectedId != null) lastSelected.current = selectedId;
+  useEffect(() => {
+    const id = selectedId ?? lastSelected.current;
+    if (id == null || !list) return;
+    const el = scrollRef.current?.querySelector<HTMLElement>(`[data-wp="${id}"]`);
+    el?.scrollIntoView({ block: 'nearest' });
+  }, [selectedId, list, panelOpen]);
 
   return (
     <div className={panelOpen ? 'wp-layout panel-open' : 'wp-layout'}>
@@ -89,10 +98,11 @@ export function WorkProgramsPage() {
         {!list ? <p className="muted">Loading…</p> : (
           <>
             <p className="muted small">{shown.length} of {list.length} work programs · {year}</p>
+            <div className="wp-scroll" ref={scrollRef}>
             <ul className="wp-items">
               {shown.map((w) => (
                 <li key={w.id}>
-                  <button className={w.id === selectedId ? 'wp-item on' : 'wp-item'} onClick={() => select(w.id)}>
+                  <button data-wp={w.id} aria-current={w.id === selectedId ? 'true' : undefined} className={w.id === selectedId ? 'wp-item on' : 'wp-item'} onClick={() => select(w.id)}>
                     <span className="row between gap"><span className="b wrap-text">{w.name}</span><TypeBadge type={w.type} /></span>
                     <span className="muted small num">
                       <i className="dot sm" style={{ background: deptColor(w.departmentId) }} />{deptName(w.departmentId)}
@@ -104,6 +114,7 @@ export function WorkProgramsPage() {
               ))}
               {!shown.length && <li className="muted">No work programs found.</li>}
             </ul>
+            </div>
           </>
         )}
       </section>
