@@ -52,7 +52,8 @@ create table if not exists work_programs (
   year          int  not null check (year between 2000 and 2100),
   type          text not null default 'OPEX' check (type in ('OPEX', 'CAPEX')),
   name          text not null check (name = btrim(name) and name <> ''),
-  gl_code       text,
+  gl_code       text,                -- OPEX: GL account
+  wbs_code      text,                -- CAPEX: WBS number (links a multi-year project's rows for the S-curve cost line)
   rkap          numeric(18,2) not null default 0,
   wpb           numeric(18,2) not null default 0,
   prognosis     numeric(18,2) not null default 0,
@@ -66,6 +67,18 @@ create table if not exists work_programs (
   unique (field_id, department_id, year, name)  -- the spreadsheet upload matches on this exact name
 );
 create index if not exists work_programs_year_idx on work_programs(field_id, year);
+
+-- Simple S-curve schedule for a CAPEX program (see db/migrations/002_wbs_and_capex_schedule.sql)
+create table if not exists capex_schedules (
+  work_program_id int primary key references work_programs(id) on delete cascade,
+  start_month  text not null check (start_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
+  finish_month text not null check (finish_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$' and finish_month >= start_month),
+  budget       numeric(18,2),
+  plan         jsonb not null default '{}'::jsonb,
+  actual       jsonb not null default '{}'::jsonb,
+  updated_at   timestamptz not null default now(),
+  updated_by   int references users(id)
+);
 
 create table if not exists audit_log (
   id        bigserial primary key,

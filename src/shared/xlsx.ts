@@ -1,6 +1,6 @@
 // Reading and writing the upload template with ExcelJS (runs in the browser, and in tests under Node).
 import type ExcelJS from 'exceljs';
-import { MONTHS, type UploadRow, type WorkProgram } from './types';
+import { MONTHS, codeOf, type UploadRow, type WorkProgram } from './types';
 
 type Workbook = ExcelJS.Workbook;
 type Worksheet = ExcelJS.Worksheet;
@@ -12,7 +12,7 @@ const MONTH_ALIASES: string[][] = [
   ['dec', 'december', 'des', 'desember'],
 ];
 
-type Col = 'no' | 'name' | 'type' | 'glCode' | 'rkap' | 'wpb' | 'prognosis' | 'remarks';
+type Col = 'no' | 'name' | 'type' | 'code' | 'glCode' | 'wbsCode' | 'rkap' | 'wpb' | 'prognosis' | 'remarks';
 
 /** Lower-case, no year numbers, no punctuation, single spaces. "RKAP 2026" → "rkap", "WP&B" → "wp b". */
 export function normHeader(v: unknown): string {
@@ -24,6 +24,8 @@ function headerKind(h: string): Col | null {
   if (h === 'no' || h === 'no urut' || h === 'nomor' || h === 'number') return 'no';
   if (h.includes('rencana kerja') || h.includes('work program') || h.includes('program kerja')) return 'name';
   if (h === 'type' || h === 'tipe' || h === 'jenis' || h === 'opex capex' || h === 'opex or capex') return 'type';
+  if (h.startsWith('gl wbs') || h.startsWith('gl account wbs') || h.startsWith('wbs gl')) return 'code';
+  if (h === 'wbs' || h.startsWith('wbs no') || h.startsWith('wbs number') || h.startsWith('wbs element') || h.startsWith('nomor wbs') || h.startsWith('no wbs')) return 'wbsCode';
   if (h === 'gl' || h.startsWith('gl account') || h.startsWith('gl code') || h.startsWith('akun gl') || h === 'gl acc') return 'glCode';
   if (h.startsWith('rkap')) return 'rkap';
   if (h === 'wp b' || h === 'wpb' || h === 'wpnb' || h === 'wp n b' || h.startsWith('wp b ') || h.startsWith('wpnb ')) return 'wpb';
@@ -155,6 +157,10 @@ function parseSheet(ws: Worksheet): ParsedSheet | null {
     if (tc) { const t = cellText(row.getCell(tc).value).trim(); if (t) out.type = t.toUpperCase(); }
     const gc = cols.get('glCode');
     if (gc) { const g = cellText(row.getCell(gc).value).trim(); if (g) out.glCode = g; }
+    const wc = cols.get('wbsCode');
+    if (wc) { const g = cellText(row.getCell(wc).value).trim(); if (g) out.wbsCode = g; }
+    const cc = cols.get('code');
+    if (cc) { const g = cellText(row.getCell(cc).value).trim(); if (g) out.code = g; }
     const rc = cols.get('remarks');
     if (rc) { const t = cellText(row.getCell(rc).value).trim(); if (t) out.remarks = t; }
     if (monthCols.some(Boolean)) {
@@ -168,7 +174,7 @@ function parseSheet(ws: Worksheet): ParsedSheet | null {
     rows.push(out);
   }
 
-  const columns = [...cols.keys()].map((k) => ({ no: 'No', name: 'Work program', type: 'Type', glCode: 'GL account', rkap: 'RKAP', wpb: 'WP&B', prognosis: 'Prognosis', remarks: 'Remarks' })[k]);
+  const columns = [...cols.keys()].map((k) => ({ no: 'No', name: 'Work program', type: 'Type', code: 'GL / WBS', glCode: 'GL account', wbsCode: 'WBS number', rkap: 'RKAP', wpb: 'WP&B', prognosis: 'Prognosis', remarks: 'Remarks' })[k]);
   const monthsFound = monthCols.filter(Boolean).length;
   if (monthsFound) columns.push(`Realization (${monthsFound} months)`);
   return { sheetName: ws.name, year, department, rows, columns, problems };
@@ -191,8 +197,8 @@ export function buildTemplate(Excel: typeof ExcelJS, opts: { year: number; depar
   for (const a of ['A1', 'A2']) ws.getCell(a).font = head;
   for (const a of ['B1', 'B2']) { ws.getCell(a).font = head; ws.getCell(a).fill = fill('FFFFF2CC'); }
 
-  // Columns: A No | B Work program | C Type | D GL | E RKAP | F WP&B | G Prognosis | H..S Jan..Dec | T Total | U Remarks
-  const top = ['No', 'Rencana Kerja (Work Program)', 'Type', 'GL Account', `RKAP ${year}`, `WP&B ${year}`, `Prognosa ${year}`];
+  // Columns: A No | B Work program | C Type | D GL / WBS | E RKAP | F WP&B | G Prognosis | H..S Jan..Dec | T Total | U Remarks
+  const top = ['No', 'Rencana Kerja (Work Program)', 'Type', 'GL / WBS No.', `RKAP ${year}`, `WP&B ${year}`, `Prognosa ${year}`];
   top.forEach((t, i) => {
     const col = i + 1;
     ws.mergeCells(3, col, 4, col);
@@ -226,7 +232,7 @@ export function buildTemplate(Excel: typeof ExcelJS, opts: { year: number; depar
     if (p) {
       row.getCell(2).value = p.name;
       row.getCell(3).value = p.type;
-      row.getCell(4).value = p.glCode ?? null;
+      row.getCell(4).value = codeOf(p) ?? null;
       row.getCell(5).value = p.rkap;
       row.getCell(6).value = p.wpb;
       row.getCell(7).value = p.prognosis;
@@ -267,7 +273,7 @@ export function buildTemplate(Excel: typeof ExcelJS, opts: { year: number; depar
     '1. Keep YEAR (B1) and DEPARTMENT (B2) as they are, or change them to the year and department you are uploading.',
     '2. Work program names must match the web exactly (capital letters and spaces inside the name count). Rows that do not match are not uploaded.',
     '3. An empty cell leaves the value on the web unchanged. Type 0 to set a value to zero.',
-    '4. Type must be OPEX or CAPEX. All amounts are in USD.',
+    '4. Type must be OPEX or CAPEX. GL / WBS No.: the GL account for OPEX, the WBS number for CAPEX. All amounts are in USD.',
     '5. The TOTAL row and the Total Realization column are calculated and are ignored on upload.',
     '6. Upload the file on the web page "Upload spreadsheet"; you see a preview before anything is saved.',
   ].forEach((t, i) => { help.getCell(i + 1, 1).value = t; if (i === 0) help.getCell(1, 1).font = head; });

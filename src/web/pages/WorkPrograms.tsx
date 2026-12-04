@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, ApiError, qs } from '../api';
 import { useApp, yearOptions } from '../state';
-import { MONTHS, type WorkProgram, type WorkProgramInput, type WpType } from '../../shared/types';
+import { MONTHS, codeOf, type ScheduleData, type WorkProgram, type WorkProgramInput, type WpType } from '../../shared/types';
+import { ScheduleEditor, scheduleFormFrom, type ScheduleForm } from '../components/SCurve';
+import { isMonthKey } from '../../shared/scurve';
 import { dateTime, pct, pctNum, usd0, usd2 } from '../format';
 import { MoneyInput, TypeBadge, TypeChips, YearSelect } from '../components/Controls';
 import { ProgressBar } from '../components/Charts';
@@ -11,11 +13,11 @@ import { Icon } from '../components/Icon';
 type Form = WorkProgramInput;
 
 const emptyForm = (year: number, departmentId: number): Form => ({
-  departmentId, year, type: 'OPEX', name: '', glCode: null, rkap: 0, wpb: 0, prognosis: 0, months: Array(12).fill(null), remarks: '',
+  departmentId, year, type: 'OPEX', name: '', glCode: null, wbsCode: null, rkap: 0, wpb: 0, prognosis: 0, months: Array(12).fill(null), remarks: '',
 });
 
 const toForm = (w: WorkProgram): Form => ({
-  departmentId: w.departmentId, year: w.year, type: w.type, name: w.name, glCode: w.glCode, rkap: w.rkap, wpb: w.wpb,
+  departmentId: w.departmentId, year: w.year, type: w.type, name: w.name, glCode: w.glCode, wbsCode: w.wbsCode, rkap: w.rkap, wpb: w.wpb,
   prognosis: w.prognosis, months: [...w.months], remarks: w.remarks,
 });
 
@@ -47,7 +49,7 @@ export function WorkProgramsPage() {
 
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return (list ?? []).filter((w) => !s || w.name.toLowerCase().includes(s) || (w.glCode ?? '').toLowerCase().includes(s));
+    return (list ?? []).filter((w) => !s || w.name.toLowerCase().includes(s) || (w.glCode ?? '').toLowerCase().includes(s) || (w.wbsCode ?? '').toLowerCase().includes(s));
   }, [list, q]);
 
   const deptName = (id: number) => meta.departments.find((d) => d.id === id)?.name ?? '';
@@ -106,7 +108,7 @@ export function WorkProgramsPage() {
                     <span className="row between gap"><span className="b wrap-text">{w.name}</span><TypeBadge type={w.type} /></span>
                     <span className="muted small num">
                       <i className="dot sm" style={{ background: deptColor(w.departmentId) }} />{deptName(w.departmentId)}
-                      {w.glCode ? ` · GL ${w.glCode}` : ''} · {usd0(w.realization)} of {usd0(w.rkap)} · {pct(w.realization, w.rkap)}
+                      {codeOf(w) ? ` · ${w.type === 'CAPEX' ? 'WBS' : 'GL'} ${codeOf(w)}` : ''} · {usd0(w.realization)} of {usd0(w.rkap)} · {pct(w.realization, w.rkap)}
                     </span>
                     <ProgressBar value={pctNum(w.realization, w.rkap)} color={deptColor(w.departmentId)} />
                   </button>
@@ -155,10 +157,16 @@ function Editor({ id, defaultDept, defaultYear, onClose, onSaved, onDeleted, nex
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(flash);
   const [busy, setBusy] = useState(false);
+  // CAPEX S-curve schedule
+  const [sched, setSched] = useState<ScheduleData>({ schedule: null, cost: {}, budgetDefault: 0, linkedYears: [] });
+  const [schedForm, setSchedForm] = useState<ScheduleForm>(scheduleFormFrom(null, defaultYear));
+  const [schedDirty, setSchedDirty] = useState(false);
 
   useEffect(() => {
     if (!id) return;
-    api.get<WorkProgram>(`/api/work-programs/${id}`).then((w) => { setOrig(w); setForm(toForm(w)); }).catch((e) => setError(e.message));
+    Promise.all([api.get<WorkProgram>(`/api/work-programs/${id}`), api.get<ScheduleData>(`/api/work-programs/${id}/schedule`)])
+      .then(([w, d]) => { setOrig(w); setForm(toForm(w)); setSched(d); setSchedForm(scheduleFormFrom(d.schedule, w.year)); })
+      .catch((e) => setError(e.message));
   }, [id]);
 
   if (!form) return <aside className="wp-panel"><p className="muted">{error || 'Loading…'}</p></aside>;
@@ -167,7 +175,13 @@ function Editor({ id, defaultDept, defaultYear, onClose, onSaved, onDeleted, nex
   const set = <K extends keyof Form>(k: K, v: Form[K]) => { setForm({ ...form, [k]: v }); setSaved(''); };
   const setMonth = (i: number, v: number | null) => { const m = [...form.months]; m[i] = v; set('months', m); };
   const total = form.months.reduce<number>((a, b) => a + (b ?? 0), 0);
-  const dirty = !orig || JSON.stringify(toForm(orig)) !== JSON.stringify({ ...form, name: form.name });
+  const dirty = !orig || schedDirty || JSON.stringify(toForm(orig)) !== JSON.stringify({ ...form, name: form.name });
+  const isCapex = form.type === 'CAPEX';
+  // Cost line uses the realization typed in this form (not yet saved) for this budget year.
+  const liveCost: Record<string, number> = { ...sched.cost };
+  form.months.forEach((v, i) => { const k = `${form.year}-${String(i + 1).padStart(2, '0')}`; if (v == null) delete liveCost[k]; else liveCost[k] = v; });
+  const liveBudgetDefault = Math.max(0, sched.budgetDefault - (orig && orig.year === form.year ? orig.rkap : 0) + form.rkap);
+  const scheduleValid = isMonthKey(schedForm.start) && isMonthKey(schedForm.finish) && schedForm.finish >= schedForm.start;
   const warnings: string[] = [];
   if (form.prognosis > form.rkap) warnings.push('Prognosis is above RKAP');
   if (total > form.rkap) warnings.push('Realization is above RKAP');
@@ -176,8 +190,17 @@ function Editor({ id, defaultDept, defaultYear, onClose, onSaved, onDeleted, nex
   const save = async (next: boolean) => {
     setError(''); setBusy(true);
     try {
-      const body = { ...form, name: form.name.trim(), glCode: form.glCode?.trim() || null };
+      if (isCapex && schedDirty && !scheduleValid) throw new ApiError(400, 'Fix the schedule months before saving');
+      const body = { ...form, name: form.name.trim(), glCode: form.glCode?.trim() || null, wbsCode: form.wbsCode?.trim() || null };
       const w = id ? await api.put<WorkProgram>(`/api/work-programs/${id}`, body) : await api.post<WorkProgram>('/api/work-programs', body);
+      if (w.type === 'CAPEX') {
+        const d = schedDirty
+          ? await api.put<ScheduleData>(`/api/work-programs/${w.id}/schedule`, schedForm)
+          : await api.get<ScheduleData>(`/api/work-programs/${w.id}/schedule`);
+        setSched(d);
+        if (d.schedule) setSchedForm(scheduleFormFrom(d.schedule, w.year));
+        setSchedDirty(false);
+      }
       setOrig(w); setForm(toForm(w)); setSaved('Saved');
       onSaved(w, next);
     } catch (e) {
@@ -227,10 +250,17 @@ function Editor({ id, defaultDept, defaultYear, onClose, onSaved, onDeleted, nex
               <input value={form.name} onChange={(e) => set('name', e.target.value)} required maxLength={300} />
               <small className="muted">Must match the spreadsheet exactly for uploads to update this program.</small>
             </label>
-            <label className="field"><span>GL account</span>
-              <input list="gl-list" value={form.glCode ?? ''} onChange={(e) => set('glCode', e.target.value || null)} maxLength={40} placeholder="e.g. 6110-2010" />
-              <datalist id="gl-list">{meta.glAccounts.filter((g) => g.active).map((g) => <option key={g.code} value={g.code}>{g.name}</option>)}</datalist>
-            </label>
+            {isCapex ? (
+              <label className="field"><span>WBS number</span>
+                <input value={form.wbsCode ?? ''} onChange={(e) => set('wbsCode', e.target.value || null)} maxLength={60} placeholder="WBS element" />
+                <small className="muted">Same WBS on every year of a multi-year project.</small>
+              </label>
+            ) : (
+              <label className="field"><span>GL account</span>
+                <input list="gl-list" value={form.glCode ?? ''} onChange={(e) => set('glCode', e.target.value || null)} maxLength={40} placeholder="e.g. 6110-2010" />
+                <datalist id="gl-list">{meta.glAccounts.filter((g) => g.active).map((g) => <option key={g.code} value={g.code}>{g.name}</option>)}</datalist>
+              </label>
+            )}
           </div>
           <div className="grid3">
             <label className="field"><span>RKAP (USD)</span><MoneyInput value={form.rkap} onChange={(v) => set('rkap', v ?? 0)} /></label>
@@ -255,6 +285,15 @@ function Editor({ id, defaultDept, defaultYear, onClose, onSaved, onDeleted, nex
           <label className="field"><span>Remarks</span>
             <textarea rows={3} value={form.remarks} onChange={(e) => set('remarks', e.target.value)} maxLength={2000} />
           </label>
+          {isCapex && (
+            <ScheduleEditor
+              value={schedForm}
+              onChange={(v) => { setSchedForm(v); setSchedDirty(true); setSaved(''); }}
+              cost={liveCost}
+              budgetDefault={liveBudgetDefault}
+              linkedYears={sched.linkedYears.length ? sched.linkedYears : [form.year]}
+            />
+          )}
         </fieldset>
         {warnings.length > 0 && <ul className="warnings">{warnings.map((w) => <li key={w}><Icon name="alert" size={14} /> {w}</li>)}</ul>}
         {error && <p className="error" role="alert">{error}</p>}

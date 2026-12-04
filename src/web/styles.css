@@ -245,6 +245,23 @@ fieldset.months legend { font-size: 13px; font-weight: 700; padding: 0 6px; }
 .warnings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; color: var(--warn); font-size: 13.5px; }
 .warnings li { display: flex; gap: 6px; align-items: center; }
 
+/* ---------- CAPEX S-curve ---------- */
+fieldset.schedule { gap: 12px; }
+.scurve { border: 1px solid var(--line-2); border-radius: 8px; padding: 10px 12px 4px; }
+.sgrid { border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+.sgrid th, .sgrid td { border-bottom: 1px solid var(--line-2); border-right: 1px solid var(--line-2); padding: 3px; text-align: center; white-space: nowrap; }
+.sgrid thead th { background: #F3F5F8; color: var(--ink-2); font-weight: 600; padding: 6px 4px; }
+.sgrid tbody th { text-align: left; padding: 3px 10px; background: #FAFBFD; color: var(--ink-2); position: sticky; left: 0; z-index: 1; }
+.sgrid input { width: 58px; height: 32px; padding: 0 6px; text-align: right; font-size: 12.5px; }
+.sgrid input::placeholder { color: #8C95A3; }
+.sgrid input.manual { font-weight: 700; border-color: var(--accent); }
+.sgrid td.r { text-align: right; padding-right: 8px; }
+.over-text { color: var(--danger); font-weight: 600; }
+.status-pill { display: inline-flex; align-items: center; min-height: 40px; padding: 4px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; }
+.status-pill.ok { background: #E5F3E8; color: #22623A; }
+.status-pill.ahead { background: #E4EDF8; color: #174A86; }
+.status-pill.over { background: #FDECEA; color: #B42318; }
+
 /* ---------- upload ---------- */
 .rules { margin: 0 0 14px; padding-left: 20px; color: var(--ink-2); font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
 .dropzone { display: flex; align-items: center; gap: 12px; padding: 18px; border: 2px dashed #CDD2DA; border-radius: 10px; cursor: pointer; color: var(--ink-2); }

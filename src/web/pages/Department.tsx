@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, qs } from '../api';
 import { useApp } from '../state';
-import type { DepartmentSummary } from '../../shared/types';
+import { codeOf, type DepartmentSummary } from '../../shared/types';
 import { pct, throughLabel, usd0, usd2 } from '../format';
 import { Pie, YearBars, type Slice } from '../components/Charts';
 import { PctChip, TypeBadge, TypeChips, YearSelect } from '../components/Controls';
@@ -38,7 +38,7 @@ export function DepartmentPage() {
   }, [data]);
 
   const dept = meta.departments.find((d) => String(d.id) === id);
-  const list = (data?.programs ?? []).filter((p) => !q || p.name.toLowerCase().includes(q.toLowerCase()) || (p.glCode ?? '').includes(q));
+  const list = (data?.programs ?? []).filter((p) => !q || p.name.toLowerCase().includes(q.toLowerCase()) || (codeOf(p) ?? '').toLowerCase().includes(q.toLowerCase()));
   const t = data?.totals;
 
   return (
@@ -100,7 +100,7 @@ export function DepartmentPage() {
               <table className="table c">
                 <thead>
                   <tr>
-                    <th className="c-no">No</th><th>Type</th><th>Work program</th><th>GL account</th><th className="r">RKAP</th><th className="r">WP&amp;B</th>
+                    <th className="c-no">No</th><th>Type</th><th>Work program</th><th>GL / WBS</th><th className="r">RKAP</th><th className="r">WP&amp;B</th>
                     <th className="r">Prognosis</th><th className="r">Realization</th><th className="r">% of RKAP</th><th>Remarks</th>
                   </tr>
                 </thead>
@@ -110,7 +110,7 @@ export function DepartmentPage() {
                       <td className="c-no muted">{i + 1}</td>
                       <td><TypeBadge type={p.type} /></td>
                       <td className="wrap-text"><Link className="b" to={`/work-programs?id=${p.id}`} title={canEdit(p.departmentId) ? 'Edit' : 'View'}>{p.name}</Link></td>
-                      <td className="muted">{p.glCode ?? '–'}</td>
+                      <td className="muted">{codeOf(p) ?? '–'}</td>
                       <td className="r">{usd2(p.rkap)}</td>
                       <td className="r">{usd2(p.wpb)}</td>
                       <td className={p.prognosis > p.rkap ? 'r warn-text' : 'r'}>{usd2(p.prognosis)}</td>

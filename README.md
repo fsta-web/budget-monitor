@@ -11,7 +11,8 @@ Confidential: nothing but the sign-in page is shown until a user signs in. Every
 | Dashboard | Totals for the selected year (and OPEX / CAPEX filter), pie of 99 FIELD RKAP by department, department table, monthly realization chart. Click a slice or a department to open it. |
 | Department page | Pie of the department's RKAP by work program, RKAP vs realization per year, full work program list (style C table: tinted header, soft grid, % of RKAP chip). |
 | Export PDF | On the dashboard and each department page. A4 landscape PDF built in the browser: overview, work program table, optional monthly realization table; several departments = one file with a 99 FIELD summary first. Logo, CONFIDENTIAL, printed-by and page numbers on every page; every export is logged. |
-| Work programs | List + form panel: department, year, type, name, GL account, RKAP, WP&B, prognosis, Jan–Dec realization, remarks. Totals and % of RKAP calculate while typing. |
+| Work programs | List + form panel: department, year, type, name, GL account (OPEX) or WBS number (CAPEX), RKAP, WP&B, prognosis, Jan–Dec realization, remarks. Totals and % of RKAP calculate while typing. |
+| CAPEX S-curve | In the form of every CAPEX program: start and finish month (may cross years), an automatic S-shaped plan (any month can be overwritten), monthly actual physical progress %, and cost % = cumulative realization ÷ project budget. Rows of other budget years with the same WBS number count toward the cost line. Status: Ahead / On track (±5 points) / Behind. |
 | Upload spreadsheet | Download the template (filled with the web data) and upload it back. Preview before anything is saved. |
 | GL accounts | Suggestion list for the GL account field (admin edits). |
 | Users / Activity log | Admin only: accounts, roles, password resets, and a log of every change and sign-in. |
@@ -26,7 +27,7 @@ New accounts get a temporary password and must set their own at first sign-in. F
 
 ## Spreadsheet upload rules
 
-- The header row is found by the column named **Rencana Kerja** / **Work Program**; other columns are found by name (English or Indonesian): `No`, `Type`, `GL Account`, `RKAP`, `WP&B`/`WPnB`, `Prognosa`/`Prognosis`, month names `Jan`…`Dec`, `Remarks`/`Keterangan`. `YEAR` and `DEPARTMENT` are read from the cells above the header.
+- The header row is found by the column named **Rencana Kerja** / **Work Program**; other columns are found by name (English or Indonesian): `No`, `Type`, `GL / WBS No.` (GL for OPEX, WBS for CAPEX; separate `GL Account` / `WBS` columns also work), `RKAP`, `WP&B`/`WPnB`, `Prognosa`/`Prognosis`, month names `Jan`…`Dec`, `Remarks`/`Keterangan`. `YEAR` and `DEPARTMENT` are read from the cells above the header.
 - A row updates a work program only when its name **matches the web exactly** for the same year and department (spaces at the start/end are ignored; capitals and inner spaces count). Other rows are listed as *not matched* and are not saved — unless an admin ticks *Add unmatched rows as new work programs*.
 - Empty cells leave the web value unchanged; `0` sets zero. The TOTAL row is ignored.
 - Everything in one upload is saved in a single transaction, and logged.
@@ -41,7 +42,8 @@ New accounts get a temporary password and must set their own at first sign-in. F
 src/worker/   API (app.ts = all routes, db.ts = Neon connection)
 src/web/      React app (pages/, components/)
 src/shared/   types + spreadsheet reader/writer used by both
-db/           schema.sql and seed.sql (99 FIELD, departments, 24 sample Production programs for 2026)
+db/           schema.sql and seed.sql (99 FIELD, departments, 24 sample Production programs for 2026);
+              migrations/ holds changes to apply to an existing database
 tests/        API + spreadsheet tests against a real Postgres
 ```
 

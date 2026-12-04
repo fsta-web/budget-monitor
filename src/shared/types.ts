@@ -39,7 +39,10 @@ export interface WorkProgram {
   year: number;
   type: WpType;
   name: string;
+  /** OPEX: GL account */
   glCode: string | null;
+  /** CAPEX: WBS number */
+  wbsCode: string | null;
   rkap: number;
   wpb: number;
   prognosis: number;
@@ -57,6 +60,7 @@ export interface WorkProgramInput {
   type: WpType;
   name: string;
   glCode: string | null;
+  wbsCode: string | null;
   rkap: number;
   wpb: number;
   prognosis: number;
@@ -99,6 +103,9 @@ export interface UploadRow {
   name: string;
   type?: string | null;
   glCode?: string | null;
+  wbsCode?: string | null;
+  /** A combined "GL / WBS" column: becomes the WBS for CAPEX programs and the GL account for OPEX. */
+  code?: string | null;
   rkap?: number | null;
   wpb?: number | null;
   prognosis?: number | null;
@@ -149,5 +156,28 @@ export interface AuditRow {
   entityId: string | null;
   detail: Record<string, unknown>;
 }
+
+export interface CapexSchedule {
+  start: string;
+  finish: string;
+  /** total project budget for the cost line; null = RKAP of the linked rows */
+  budget: number | null;
+  plan: Record<string, number>;
+  actual: Record<string, number>;
+  updatedAt?: string;
+  updatedBy?: string | null;
+}
+
+export interface ScheduleData {
+  schedule: CapexSchedule | null;
+  /** realization per month ("2026-07") of this program and its other-year rows with the same WBS */
+  cost: Record<string, number>;
+  /** sum of RKAP of the linked rows */
+  budgetDefault: number;
+  linkedYears: number[];
+}
+
+/** The code shown for a program: WBS for CAPEX, GL account for OPEX. */
+export const codeOf = (p: { type: WpType; glCode: string | null; wbsCode: string | null }) => (p.type === 'CAPEX' ? p.wbsCode : p.glCode);
 
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

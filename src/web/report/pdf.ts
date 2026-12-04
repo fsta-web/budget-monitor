@@ -1,7 +1,7 @@
 // Builds the A4-landscape PDF report in the browser (no data leaves the app).
 import type { jsPDF as JsPDF } from 'jspdf';
 import type { CellHookData, UserOptions } from 'jspdf-autotable';
-import { MONTHS, type DashboardData, type DepartmentSummary, type TypeFilter, type WorkProgram } from '../../shared/types';
+import { MONTHS, codeOf, type DashboardData, type DepartmentSummary, type TypeFilter, type WorkProgram } from '../../shared/types';
 import logoUrl from '../assets/report-logo.jpg';
 
 export type SortKey = 'rkap' | 'name' | 'entered';
@@ -325,13 +325,13 @@ export async function createReport(input: ReportInput): Promise<{ doc: JsPDF; fi
       newPage(`${d.name} · Work programs ${input.year}`, `${programs.length} work programs · ${typeLabel} · USD · Realization ${through(s.lastMonth)} · orange prognosis = above RKAP`);
       table({
         tint: d.color, startY: TOP,
-        head: [['No', 'Type', 'Work program', 'GL', 'RKAP', 'WP&B', 'Prognosis', 'Realization', '% RKAP', 'Remarks']],
+        head: [['No', 'Type', 'Work program', 'GL / WBS', 'RKAP', 'WP&B', 'Prognosis', 'Realization', '% RKAP', 'Remarks']],
         body: programs.length
-          ? programs.map((p, i) => [String(i + 1), p.type, p.name, p.glCode ?? '-', f2.format(p.rkap), f2.format(p.wpb), f2.format(p.prognosis), f2.format(p.realization), p.rkap ? pct(p.realization, p.rkap) : '-', p.remarks])
+          ? programs.map((p, i) => [String(i + 1), p.type, p.name, codeOf(p) ?? '-', f2.format(p.rkap), f2.format(p.wpb), f2.format(p.prognosis), f2.format(p.realization), p.rkap ? pct(p.realization, p.rkap) : '-', p.remarks])
           : [['', '', 'No work programs for this year', '', '', '', '', '', '', '']],
         foot: [['', '', `TOTAL · ${d.name}`, '', f2.format(t.rkap), f2.format(t.wpb), f2.format(t.prognosis), f2.format(t.realization), pct(t.realization, t.rkap), '']],
         columnStyles: {
-          0: { cellWidth: 20, halign: 'center', textColor: INK2 }, 1: { cellWidth: 36 }, 2: { cellWidth: 'auto', fontStyle: 'bold' }, 3: { cellWidth: 50, textColor: INK2 },
+          0: { cellWidth: 20, halign: 'center', textColor: INK2 }, 1: { cellWidth: 36 }, 2: { cellWidth: 'auto', fontStyle: 'bold' }, 3: { cellWidth: 62, textColor: INK2, fontSize: 7.5 },
           4: { cellWidth: 72, halign: 'right' }, 5: { cellWidth: 72, halign: 'right' }, 6: { cellWidth: 72, halign: 'right' }, 7: { cellWidth: 72, halign: 'right', fontStyle: 'bold' },
           8: { cellWidth: 50, halign: 'right' }, 9: { cellWidth: 110, textColor: INK2, fontSize: 7.5 },
         },

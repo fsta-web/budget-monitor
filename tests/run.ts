@@ -6,7 +6,8 @@ import pg from 'pg';
 import { createApp } from '../src/worker/app';
 import type { Db } from '../src/worker/db';
 import { buildTemplate, parseWorkbook } from '../src/shared/xlsx';
-import type { DashboardData, DepartmentSummary, Meta, UploadPlan, WorkProgram } from '../src/shared/types';
+import type { DashboardData, DepartmentSummary, Meta, ScheduleData, UploadPlan, WorkProgram } from '../src/shared/types';
+import { autoPlan, buildCurve, curveStatus, monthRange } from '../src/shared/scurve';
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url) throw new Error('TEST_DATABASE_URL is required');
@@ -85,7 +86,7 @@ async function main() {
 
   await test('template round-trip keeps every value', async () => {
     const programs: WorkProgram[] = [{
-      id: 1, departmentId: 1, year: 2027, type: 'CAPEX', name: 'Flowline replacement – Cluster 3', glCode: '1510-3001',
+      id: 1, departmentId: 1, year: 2027, type: 'CAPEX', name: 'Flowline replacement – Cluster 3', glCode: null, wbsCode: 'C.27.PRD.001',
       rkap: 900000, wpb: 850000, prognosis: 780000, months: [0, 0, 120000.5, null, null, 210000, null, null, null, null, null, null],
       realization: 330000.5, remarks: 'Phase 2 tender', updatedAt: '', updatedBy: null,
     }];
@@ -100,12 +101,24 @@ async function main() {
     const r = p.rows[0];
     assert.equal(r.name, 'Flowline replacement – Cluster 3');
     assert.equal(r.type, 'CAPEX');
-    assert.equal(r.glCode, '1510-3001');
+    assert.equal(r.code, 'C.27.PRD.001');
     assert.equal(r.rkap, 900000);
     assert.equal(r.wpb, 850000);
     assert.equal(r.prognosis, 780000);
     assert.deepEqual(r.months, [0, 0, 120000.5, null, null, 210000, null, null, null, null, null, null]);
     assert.equal(r.remarks, 'Phase 2 tender');
+  });
+
+  await test('S-curve maths: S-shaped plan ending at 100 %, cumulative cost, status', async () => {
+    assert.deepEqual(monthRange('2026-11', '2027-02'), ['2026-11', '2026-12', '2027-01', '2027-02']);
+    const p = autoPlan(12);
+    assert.equal(p[11], 100);
+    assert.ok(p[0] < 3 && p[5] === 50 && p.every((v, i) => i === 0 || v >= p[i - 1]));
+    const rows = buildCurve({ start: '2026-11', finish: '2027-02', plan: { '2027-01': 70 }, actual: { '2026-11': 10, '2026-12': 20 }, cost: { '2026-10': 50, '2026-12': 150 }, budget: 1000 });
+    assert.deepEqual(rows.map((r) => r.cost), [5, 20, null, null]); // spend before the start counts; nothing after the last realization month
+    assert.equal(rows[2].plan, 70);
+    assert.equal(rows[2].planManual, true);
+    assert.equal(curveStatus(rows)!.label, 'Behind'); // Dec: plan 75, actual 20
   });
 
   console.log('API');
@@ -273,6 +286,34 @@ async function main() {
     const log = (await admin.get('/api/audit')).data as { action: string; detail: { departments: string[] } }[];
     const e = log.find((l) => l.action === 'export_pdf')!;
     assert.deepEqual(e.detail.departments, ['Production']);
+  });
+
+  await test('CAPEX: WBS number, multi-year S-curve schedule with cost from both years', async () => {
+    const base = { departmentId: prod(), type: 'CAPEX', name: 'Flowline replacement Cluster 3', glCode: null, wbsCode: 'C.26.PRD.001', wpb: 0, prognosis: 0, remarks: '' };
+    const a = await planner.post<WorkProgram>('/api/work-programs', { ...base, year: 2026, rkap: 600000, months: [null, null, null, null, null, null, 100000, 50000] });
+    const b = await planner.post<WorkProgram>('/api/work-programs', { ...base, year: 2027, rkap: 400000, months: [80000] });
+    assert.equal(a.status, 201, JSON.stringify(a.data));
+    assert.equal(b.status, 201, JSON.stringify(b.data));
+    assert.equal(a.data.wbsCode, 'C.26.PRD.001');
+    const put = await planner.put<ScheduleData>(`/api/work-programs/${a.data.id}/schedule`, {
+      start: '2026-07', finish: '2027-06', budget: null, plan: { '2026-12': 45 }, actual: { '2026-07': 5, '2026-08': 12, '2030-01': 50 },
+    });
+    assert.equal(put.status, 200, JSON.stringify(put.data));
+    const d = put.data;
+    assert.deepEqual(d.linkedYears, [2026, 2027]);
+    assert.equal(d.budgetDefault, 1000000);
+    assert.deepEqual(d.cost, { '2026-07': 100000, '2026-08': 50000, '2027-01': 80000 });
+    assert.deepEqual(d.schedule!.actual, { '2026-07': 5, '2026-08': 12 }); // month outside the schedule dropped
+    assert.equal((await planner.put(`/api/work-programs/${a.data.id}/schedule`, { start: '2026-07', finish: '2026-05' })).status, 400);
+    assert.equal((await planner.put(`/api/work-programs/${a.data.id}/schedule`, { start: '2026-07', finish: '2026-12', actual: { '2026-08': 120 } })).status, 400);
+    const opex = (await admin.get<WorkProgram[]>(`/api/work-programs?year=2026&departmentId=${prod()}&type=OPEX`)).data[0];
+    assert.equal((await admin.put(`/api/work-programs/${opex.id}/schedule`, { start: '2026-01', finish: '2026-12' })).status, 400);
+    const m = await admin.post<WorkProgram>('/api/work-programs', { ...base, departmentId: maint(), year: 2026, rkap: 1, months: [] });
+    assert.equal((await planner.put(`/api/work-programs/${m.data.id}/schedule`, { start: '2026-01', finish: '2026-12' })).status, 403);
+    assert.equal((await planner.get<ScheduleData>(`/api/work-programs/${m.data.id}/schedule`)).data.schedule, null);
+    // spreadsheet "GL / WBS No." column goes to the WBS for CAPEX rows
+    const up = await planner.post<UploadPlan>('/api/upload/apply', { year: 2027, departmentId: prod(), addNew: false, rows: [{ row: 5, name: 'Flowline replacement Cluster 3', code: 'C.26.PRD.001-A' }] });
+    assert.deepEqual(up.data.matched[0].changes.map((c) => c.field), ['wbsCode']);
   });
 
   await test('admin manages users; planner cannot', async () => {

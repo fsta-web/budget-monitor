@@ -1,8 +1,9 @@
 import { Hono, type Context, type Next } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { Db, Stmt } from './db';
+import { isMonthKey, monthRange } from '../shared/scurve';
 import type {
-  AuditRow, DashboardData, Department, DepartmentSummary, GlAccount, Me, Meta, Role, Totals, TypeFilter,
+  AuditRow, DashboardData, ScheduleData, Department, DepartmentSummary, GlAccount, Me, Meta, Role, Totals, TypeFilter,
   UploadChange, UploadPlan, UploadRequest, UploadRow, UserRow, WorkProgram, WorkProgramInput, WpType,
 } from '../shared/types';
 
@@ -105,6 +106,7 @@ function wpOut(r: Record<string, unknown>): WorkProgram {
     type: r.type as WpType,
     name: String(r.name),
     glCode: (r.gl_code as string | null) ?? null,
+    wbsCode: (r.wbs_code as string | null) ?? null,
     rkap: num(r.rkap),
     wpb: num(r.wpb),
     prognosis: num(r.prognosis),
@@ -164,12 +166,14 @@ function parseWpInput(b: Record<string, unknown>): WorkProgramInput {
   if (monthsIn.length > 12) throw new HttpError(400, 'Too many months');
   const months = MONTH_NAMES.map((m, i) => toAmount(monthsIn[i], `Realization ${m}`, { nullable: true, negative: true }));
   const gl = toText(b.glCode, 'GL account', 40);
+  const wbs = toText(b.wbsCode, 'WBS number', 60);
   return {
     departmentId: toInt(b.departmentId, 'Department'),
     year: toYear(b.year),
     type: toType(b.type),
     name: toText(b.name, 'Work program name', 300, true),
     glCode: gl || null,
+    wbsCode: wbs || null,
     rkap: toAmount(b.rkap ?? 0, 'RKAP') as number,
     wpb: toAmount(b.wpb ?? 0, 'WP&B') as number,
     prognosis: toAmount(b.prognosis ?? 0, 'Prognosis') as number,
@@ -180,9 +184,10 @@ function parseWpInput(b: Record<string, unknown>): WorkProgramInput {
 
 // ---------- spreadsheet upload planning ----------
 
-const UPLOAD_FIELDS: { key: 'type' | 'glCode' | 'rkap' | 'wpb' | 'prognosis' | 'remarks'; col: string; label: string }[] = [
+const UPLOAD_FIELDS: { key: 'type' | 'glCode' | 'wbsCode' | 'rkap' | 'wpb' | 'prognosis' | 'remarks'; col: string; label: string }[] = [
   { key: 'type', col: 'type', label: 'Type' },
   { key: 'glCode', col: 'gl_code', label: 'GL account' },
+  { key: 'wbsCode', col: 'wbs_code', label: 'WBS number' },
   { key: 'rkap', col: 'rkap', label: 'RKAP' },
   { key: 'wpb', col: 'wpb', label: 'WP&B' },
   { key: 'prognosis', col: 'prognosis', label: 'Prognosis' },
@@ -224,7 +229,14 @@ async function planUpload(db: Db, user: Me, req: UploadRequest) {
     const vals: Record<string, unknown> = {};
     try {
       if (raw.type != null && String(raw.type).trim() !== '') vals.type = toType(raw.type);
+      // A combined "GL / WBS" column is a WBS number for CAPEX and a GL account for OPEX.
+      if (raw.code != null && String(raw.code).trim() !== '') {
+        const finalType = (vals.type as string | undefined) ?? (byName.get(name)?.type as string | undefined) ?? 'OPEX';
+        if (finalType === 'CAPEX') vals.wbs_code = toText(raw.code, 'WBS number', 60);
+        else vals.gl_code = toText(raw.code, 'GL account', 40);
+      }
       if (raw.glCode != null && String(raw.glCode).trim() !== '') vals.gl_code = toText(raw.glCode, 'GL account', 40);
+      if (raw.wbsCode != null && String(raw.wbsCode).trim() !== '') vals.wbs_code = toText(raw.wbsCode, 'WBS number', 60);
       if (raw.rkap != null) vals.rkap = toAmount(raw.rkap, 'RKAP');
       if (raw.wpb != null) vals.wpb = toAmount(raw.wpb, 'WP&B');
       if (raw.prognosis != null) vals.prognosis = toAmount(raw.prognosis, 'Prognosis');
@@ -539,8 +551,8 @@ export function createApp(makeDb: (env: Env) => Db, opts: { secureCookies?: bool
     return c.json(wpOut(rows[0]));
   });
 
-  const WP_COLS = ['department_id', 'year', 'type', 'name', 'gl_code', 'rkap', 'wpb', 'prognosis', ...MONTH_COLS, 'remarks'];
-  const wpValues = (i: WorkProgramInput) => [i.departmentId, i.year, i.type, i.name, i.glCode, i.rkap, i.wpb, i.prognosis, ...i.months, i.remarks];
+  const WP_COLS = ['department_id', 'year', 'type', 'name', 'gl_code', 'wbs_code', 'rkap', 'wpb', 'prognosis', ...MONTH_COLS, 'remarks'];
+  const wpValues = (i: WorkProgramInput) => [i.departmentId, i.year, i.type, i.name, i.glCode, i.wbsCode, i.rkap, i.wpb, i.prognosis, ...i.months, i.remarks];
 
   app.post('/api/work-programs', async (c) => {
     const db = c.get('db');
@@ -613,6 +625,92 @@ export function createApp(makeDb: (env: Env) => Db, opts: { secureCookies?: bool
       audit(user.id, 'delete', 'work_program', id, { snapshot: wpOut(cur) }),
     ]);
     return c.json({ ok: true });
+  });
+
+  // ----- CAPEX S-curve schedule -----
+  async function scheduleData(db: Db, cur: Record<string, unknown>): Promise<ScheduleData> {
+    const wbs = (cur.wbs_code as string | null)?.trim();
+    // Rows of the same project in other budget years share the WBS number; their realization feeds the cost line.
+    const linked = wbs
+      ? await db.query(`select * from work_programs where field_id = $1 and department_id = $2 and type = 'CAPEX' and wbs_code = $3 order by year`, [cur.field_id, cur.department_id, wbs])
+      : [cur];
+    const cost: Record<string, number> = {};
+    for (const r of linked) {
+      MONTH_COLS.forEach((m, i) => {
+        if (r[m] != null) {
+          const k = `${num(r.year)}-${String(i + 1).padStart(2, '0')}`;
+          cost[k] = round2((cost[k] ?? 0) + num(r[m]));
+        }
+      });
+    }
+    const [sch] = await db.query(
+      `select s.*, u.display_name as updated_by_name from capex_schedules s left join users u on u.id = s.updated_by where s.work_program_id = $1`,
+      [cur.id],
+    );
+    const parse = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v ?? {}) as Record<string, number>;
+    return {
+      schedule: sch
+        ? {
+            start: String(sch.start_month), finish: String(sch.finish_month), budget: numOrNull(sch.budget),
+            plan: parse(sch.plan), actual: parse(sch.actual), updatedAt: String(sch.updated_at), updatedBy: (sch.updated_by_name as string | null) ?? null,
+          }
+        : null,
+      cost,
+      budgetDefault: round2(linked.reduce((a, r) => a + num(r.rkap), 0)),
+      linkedYears: [...new Set(linked.map((r) => num(r.year)))],
+    };
+  }
+
+  app.get('/api/work-programs/:id/schedule', async (c) => {
+    const db = c.get('db');
+    const cur = (await db.query('select * from work_programs where id = $1', [toInt(c.req.param('id'), 'Id')]))[0];
+    if (!cur) throw new HttpError(404, 'Work program not found');
+    return c.json(await scheduleData(db, cur));
+  });
+
+  app.put('/api/work-programs/:id/schedule', async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const id = toInt(c.req.param('id'), 'Id');
+    const cur = (await db.query('select * from work_programs where id = $1', [id]))[0];
+    if (!cur) throw new HttpError(404, 'Work program not found');
+    requireEdit(user, num(cur.department_id));
+    if (cur.type !== 'CAPEX') throw new HttpError(400, 'Only CAPEX programs have an S-curve schedule');
+    const b = await body(c);
+    const start = String(b.start ?? '').trim();
+    const finish = String(b.finish ?? '').trim();
+    if (!isMonthKey(start)) throw new HttpError(400, 'Start month is invalid');
+    if (!isMonthKey(finish)) throw new HttpError(400, 'Finish month is invalid');
+    if (finish < start) throw new HttpError(400, 'Finish month must be on or after the start month');
+    const months = monthRange(start, finish);
+    if (months.length > 120) throw new HttpError(400, 'A schedule can cover at most 10 years');
+    const budget = b.budget == null || b.budget === '' ? null : toAmount(b.budget, 'Project budget');
+    const pcts = (v: unknown, label: string) => {
+      const out: Record<string, number> = {};
+      if (v && typeof v === 'object') {
+        for (const [k, raw] of Object.entries(v as Record<string, unknown>)) {
+          if (raw == null || raw === '') continue;
+          if (!months.includes(k)) continue; // months outside the schedule are dropped
+          const n = Number(raw);
+          if (!Number.isFinite(n) || n < 0 || n > 100) throw new HttpError(400, `${label} for ${k} must be between 0 and 100`);
+          out[k] = Math.round(n * 10) / 10;
+        }
+      }
+      return out;
+    };
+    const plan = pcts(b.plan, 'Plan %');
+    const actual = pcts(b.actual, 'Actual %');
+    await db.batch([
+      {
+        text: `insert into capex_schedules (work_program_id, start_month, finish_month, budget, plan, actual, updated_by, updated_at)
+               values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, now())
+               on conflict (work_program_id) do update set start_month = $2, finish_month = $3, budget = $4, plan = $5::jsonb,
+                 actual = $6::jsonb, updated_by = $7, updated_at = now()`,
+        params: [id, start, finish, budget, JSON.stringify(plan), JSON.stringify(actual), user.id],
+      },
+      audit(user.id, 'update', 'schedule', id, { name: cur.name, start, finish, actualMonths: Object.keys(actual).length }),
+    ]);
+    return c.json(await scheduleData(db, cur));
   });
 
   // ----- spreadsheet upload -----
