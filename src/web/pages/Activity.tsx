@@ -7,7 +7,7 @@ const ACTION: Record<string, string> = {
   login: 'Signed in', login_failed: 'Wrong password', password_changed: 'Changed password', reset_password: 'Reset a password',
   create: 'Added', update: 'Changed', delete: 'Deleted', upload: 'Uploaded spreadsheet', export_pdf: 'Exported PDF report',
 };
-const ENTITY: Record<string, string> = { work_program: 'work program', user: 'user', gl_account: 'GL account' };
+const ENTITY: Record<string, string> = { work_program: 'work program', user: 'user', gl_account: 'GL account', project: 'project', schedule: 'S-curve schedule' };
 
 function describe(a: AuditRow): string {
   const d = a.detail as Record<string, unknown>;
@@ -21,6 +21,10 @@ function describe(a: AuditRow): string {
     const name = (d.name as string) ?? ((d.snapshot as { name?: string })?.name ?? '');
     const changed = d.changed ? Object.keys(d.changed as object).map((k) => k.replace(/^m(\d+)$/, 'month $1')).join(', ') : '';
     return `${name}${changed ? ` (${changed})` : ''}`;
+  }
+  if (a.entity === 'project') {
+    const snap = d.snapshot as { name?: string; cost?: number } | undefined;
+    return `${d.project ?? snap?.name ?? ''} — in ${d.program ?? ''}${d.cost != null && typeof d.cost !== 'object' ? ` (cost ${d.cost}, month ${d.month})` : ''}`;
   }
   if (a.entity === 'gl_account') return a.entityId ?? '';
   if (a.entity === 'user' && a.action === 'create') return a.entityId ?? '';

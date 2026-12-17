@@ -262,6 +262,25 @@ fieldset.schedule { gap: 12px; }
 .status-pill.ahead { background: #E4EDF8; color: #174A86; }
 .status-pill.over { background: #FDECEA; color: #B42318; }
 
+/* ---------- project worklists ---------- */
+fieldset.projects { gap: 10px; }
+.proj-summary { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; }
+.proj-status { display: inline-block; padding: 2px 9px; border-radius: 10px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.proj-status.on_progress { background: #E4EDF8; color: #174A86; }
+.proj-status.completed { background: #E5F3E8; color: #22623A; }
+.proj-status.cancelled { background: #EEF0F3; color: #5B6474; text-decoration: line-through; }
+.proj-edit td { background: #F7FAFD !important; }
+.proj-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 10px; }
+.proj-form .grow2 { grid-column: span 2; }
+.link-button.danger { color: var(--danger); }
+.gl-card { display: flex; flex-direction: column; gap: 14px; }
+.gl-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.gl-head h2 { margin: 0 0 2px; }
+.gl-totals { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; font-size: 13.5px; }
+.gl-counts { display: inline-flex; gap: 10px; }
+.gl-program { display: flex; flex-direction: column; gap: 8px; padding-left: 14px; border-left: 3px solid var(--line); }
+@media (max-width: 900px) { .proj-form .grow2 { grid-column: auto; } }
+
 /* ---------- upload ---------- */
 .rules { margin: 0 0 14px; padding-left: 20px; color: var(--ink-2); font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
 .dropzone { display: flex; align-items: center; gap: 12px; padding: 18px; border: 2px dashed #CDD2DA; border-radius: 10px; cursor: pointer; color: var(--ink-2); }

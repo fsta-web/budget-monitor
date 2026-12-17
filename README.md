@@ -14,7 +14,9 @@ Confidential: nothing but the sign-in page is shown until a user signs in. Every
 | Work programs | List + form panel: department, year, type, name, GL account (OPEX) or WBS number (CAPEX), RKAP, WP&B, prognosis, Jan–Dec realization, remarks. Totals and % of RKAP calculate while typing. |
 | CAPEX S-curve | In the form of every CAPEX program: start and finish month (may cross years), an automatic S-shaped plan (any month can be overwritten), monthly actual physical progress %, and cost % = cumulative realization ÷ project budget. Rows of other budget years with the same WBS number count toward the cost line. Status: Ahead / On track (±5 points) / Behind. |
 | Upload spreadsheet | Download the template (filled with the web data) and upload it back. Preview before anything is saved. |
-| GL accounts | Suggestion list for the GL account field (admin edits). |
+| GL accounts | Suggestion list for the GL account field (admin edits), with a *Project worklist* switch per GL. |
+| Projects (worklist) | In every OPEX work program whose GL account has the worklist on (Construction Service, Calibration Expense, Facility Maintenance Service): non-routine projects with status (On progress / Completed / Cancelled), budget, cost and cost month. A project's cost is added to the program's realization in its cost month, moved when the cost or month changes, and taken out when the project is deleted. |
+| Projects by GL | GL account → work program → project, with budget, cost and status counts; filter by year, department, status; search. |
 | Users / Activity log | Admin only: accounts, roles, password resets, and a log of every change and sign-in. |
 
 ## Roles

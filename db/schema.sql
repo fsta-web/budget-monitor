@@ -42,7 +42,8 @@ create index if not exists sessions_user_idx on sessions(user_id);
 create table if not exists gl_accounts (
   code   text primary key check (code = btrim(code) and code <> ''),
   name   text not null default '',
-  active boolean not null default true
+  active boolean not null default true,
+  has_projects boolean not null default false  -- work programs on this GL keep a project worklist
 );
 
 create table if not exists work_programs (
@@ -79,6 +80,22 @@ create table if not exists capex_schedules (
   updated_at   timestamptz not null default now(),
   updated_by   int references users(id)
 );
+
+-- Non-routine projects inside a work program; cost is added to the program's realization in cost_month.
+create table if not exists wp_projects (
+  id              serial primary key,
+  work_program_id int  not null references work_programs(id) on delete cascade,
+  name            text not null check (name = btrim(name) and name <> ''),
+  status          text not null default 'ON_PROGRESS' check (status in ('ON_PROGRESS', 'COMPLETED', 'CANCELLED')),
+  budget          numeric(18,2) not null default 0 check (budget >= 0),
+  cost            numeric(18,2) not null default 0 check (cost >= 0),
+  cost_month      int  not null check (cost_month between 1 and 12),
+  remarks         text not null default '',
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  updated_by      int references users(id)
+);
+create index if not exists wp_projects_program_idx on wp_projects(work_program_id);
 
 create table if not exists audit_log (
   id        bigserial primary key,

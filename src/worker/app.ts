@@ -3,7 +3,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { Db, Stmt } from './db';
 import { isMonthKey, monthRange } from '../shared/scurve';
 import type {
-  AuditRow, DashboardData, ScheduleData, Department, DepartmentSummary, GlAccount, Me, Meta, Role, Totals, TypeFilter,
+  AuditRow, DashboardData, ScheduleData, Project, ProjectChange, ProjectInput, ProjectStatus, ProjectsByGl, Department, DepartmentSummary, GlAccount, Me, Meta, Role, Totals, TypeFilter,
   UploadChange, UploadPlan, UploadRequest, UploadRow, UserRow, WorkProgram, WorkProgramInput, WpType,
 } from '../shared/types';
 
@@ -117,6 +117,40 @@ function wpOut(r: Record<string, unknown>): WorkProgram {
     updatedBy: (r.updated_by_name as string | null) ?? null,
   };
 }
+
+const glOut = (g: Record<string, unknown>): GlAccount => ({ code: String(g.code), name: String(g.name), active: !!g.active, hasProjects: !!g.has_projects });
+
+const PROJECT_STATUSES: ProjectStatus[] = ['ON_PROGRESS', 'COMPLETED', 'CANCELLED'];
+function projectOut(r: Record<string, unknown>): Project {
+  return {
+    id: num(r.id), workProgramId: num(r.work_program_id), name: String(r.name), status: r.status as ProjectStatus,
+    budget: num(r.budget), cost: num(r.cost), costMonth: num(r.cost_month), remarks: String(r.remarks ?? ''),
+    updatedAt: String(r.updated_at), updatedBy: (r.updated_by_name as string | null) ?? null,
+  };
+}
+function parseProjectInput(b: Record<string, unknown>): ProjectInput {
+  const status = String(b.status ?? 'ON_PROGRESS').toUpperCase() as ProjectStatus;
+  if (!PROJECT_STATUSES.includes(status)) throw new HttpError(400, 'Status must be On progress, Completed or Cancelled');
+  const month = toInt(b.costMonth, 'Cost month');
+  if (month < 1 || month > 12) throw new HttpError(400, 'Cost month must be January to December');
+  return {
+    name: toText(b.name, 'Project name', 300, true),
+    status,
+    budget: toAmount(b.budget ?? 0, 'Project budget') as number,
+    cost: toAmount(b.cost ?? 0, 'Project cost') as number,
+    costMonth: month,
+    remarks: toText(b.remarks, 'Remarks', 2000),
+  };
+}
+/** Adds `delta` to one month of a program's realization; a month that ends at exactly 0 goes back to "not entered". */
+function realizationDelta(programId: number, month: number, delta: number, userId: number): Stmt {
+  const col = `m${month}`; // month is validated 1-12
+  return {
+    text: `update work_programs set ${col} = nullif(round(coalesce(${col}, 0) + $2, 2), 0), updated_at = now(), updated_by = $3 where id = $1`,
+    params: [programId, delta, userId],
+  };
+}
+const PROJECT_SELECT = `select p.*, u.display_name as updated_by_name from wp_projects p left join users u on u.id = p.updated_by`;
 
 const WP_SELECT = `select w.*, u.display_name as updated_by_name from work_programs w left join users u on u.id = w.updated_by`;
 
@@ -446,14 +480,14 @@ export function createApp(makeDb: (env: Env) => Db, opts: { secureCookies?: bool
     const [field] = await db.query('select id, name from fields order by id limit 1');
     const departments = await db.query('select id, name, color from departments order by sort, id');
     const years = (await db.query('select distinct year from work_programs order by year')).map((r) => num(r.year));
-    const gl = await db.query('select code, name, active from gl_accounts order by code');
+    const gl = await db.query('select code, name, active, has_projects from gl_accounts order by code');
     const thisYear = new Date().getUTCFullYear();
     const meta: Meta = {
       field: { id: num(field.id), name: String(field.name) },
       departments: departments.map((d) => ({ id: num(d.id), name: String(d.name), color: String(d.color) })),
       years,
       defaultYear: years.includes(thisYear) || years.length === 0 ? thisYear : years[years.length - 1],
-      glAccounts: gl.map((g) => ({ code: String(g.code), name: String(g.name), active: !!g.active })),
+      glAccounts: gl.map(glOut),
     };
     return c.json(meta);
   });
@@ -627,6 +661,119 @@ export function createApp(makeDb: (env: Env) => Db, opts: { secureCookies?: bool
     return c.json({ ok: true });
   });
 
+  // ----- project worklists (non-routine projects inside a work program) -----
+  async function programMonths(db: Db, id: number): Promise<(number | null)[]> {
+    const [r] = await db.query(`select ${MONTH_COLS.join(', ')} from work_programs where id = $1`, [id]);
+    return MONTH_COLS.map((m) => numOrNull(r?.[m]));
+  }
+
+  app.get('/api/work-programs/:id/projects', async (c) => {
+    const rows = await c.get('db').query(`${PROJECT_SELECT} where p.work_program_id = $1 order by p.id`, [toInt(c.req.param('id'), 'Id')]);
+    return c.json(rows.map(projectOut));
+  });
+
+  app.post('/api/work-programs/:id/projects', async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const wpId = toInt(c.req.param('id'), 'Id');
+    const [wp] = await db.query(
+      `select w.*, coalesce(g.has_projects, false) as gl_has_projects from work_programs w left join gl_accounts g on g.code = w.gl_code where w.id = $1`, [wpId]);
+    if (!wp) throw new HttpError(404, 'Work program not found');
+    requireEdit(user, num(wp.department_id));
+    if (!wp.gl_has_projects) throw new HttpError(400, 'This work program\'s GL account has no project worklist');
+    const p = parseProjectInput(await body(c));
+    const stmts: Stmt[] = [
+      {
+        text: `insert into wp_projects (work_program_id, name, status, budget, cost, cost_month, remarks, updated_by)
+               values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
+        params: [wpId, p.name, p.status, p.budget, p.cost, p.costMonth, p.remarks, user.id],
+      },
+    ];
+    if (p.cost) stmts.push(realizationDelta(wpId, p.costMonth, p.cost, user.id));
+    stmts.push(audit(user.id, 'create', 'project', null, { program: wp.name, project: p.name, cost: p.cost, month: p.costMonth, status: p.status }));
+    const [ins] = await db.batch(stmts);
+    const [row] = await db.query(`${PROJECT_SELECT} where p.id = $1`, [ins[0].id]);
+    const out: ProjectChange = { project: projectOut(row), months: await programMonths(db, wpId) };
+    return c.json(out, 201);
+  });
+
+  app.put('/api/projects/:id', async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const id = toInt(c.req.param('id'), 'Id');
+    const [cur] = await db.query(`select p.*, w.department_id, w.name as program_name from wp_projects p join work_programs w on w.id = p.work_program_id where p.id = $1`, [id]);
+    if (!cur) throw new HttpError(404, 'Project not found');
+    requireEdit(user, num(cur.department_id));
+    const p = parseProjectInput(await body(c));
+    const wpId = num(cur.work_program_id);
+    const oldCost = num(cur.cost), oldMonth = num(cur.cost_month);
+    const stmts: Stmt[] = [{
+      text: `update wp_projects set name = $2, status = $3, budget = $4, cost = $5, cost_month = $6, remarks = $7, updated_at = now(), updated_by = $8 where id = $1`,
+      params: [id, p.name, p.status, p.budget, p.cost, p.costMonth, p.remarks, user.id],
+    }];
+    // Move the cost in the program's realization: take the old amount out of the old month, put the new one in the new month.
+    if (oldMonth === p.costMonth) {
+      if (p.cost !== oldCost) stmts.push(realizationDelta(wpId, p.costMonth, round2(p.cost - oldCost), user.id));
+    } else {
+      if (oldCost) stmts.push(realizationDelta(wpId, oldMonth, -oldCost, user.id));
+      if (p.cost) stmts.push(realizationDelta(wpId, p.costMonth, p.cost, user.id));
+    }
+    stmts.push(audit(user.id, 'update', 'project', id, {
+      program: cur.program_name, project: p.name, status: p.status,
+      cost: oldCost !== p.cost || oldMonth !== p.costMonth ? { from: `${oldCost} (month ${oldMonth})`, to: `${p.cost} (month ${p.costMonth})` } : undefined,
+    }));
+    await db.batch(stmts);
+    const [row] = await db.query(`${PROJECT_SELECT} where p.id = $1`, [id]);
+    const out: ProjectChange = { project: projectOut(row), months: await programMonths(db, wpId) };
+    return c.json(out);
+  });
+
+  app.delete('/api/projects/:id', async (c) => {
+    const db = c.get('db');
+    const user = c.get('user');
+    const id = toInt(c.req.param('id'), 'Id');
+    const [cur] = await db.query(`select p.*, w.department_id, w.name as program_name from wp_projects p join work_programs w on w.id = p.work_program_id where p.id = $1`, [id]);
+    if (!cur) throw new HttpError(404, 'Project not found');
+    requireEdit(user, num(cur.department_id));
+    const wpId = num(cur.work_program_id);
+    const stmts: Stmt[] = [{ text: 'delete from wp_projects where id = $1', params: [id] }];
+    if (num(cur.cost)) stmts.push(realizationDelta(wpId, num(cur.cost_month), -num(cur.cost), user.id));
+    stmts.push(audit(user.id, 'delete', 'project', id, { program: cur.program_name, snapshot: projectOut(cur) }));
+    await db.batch(stmts);
+    const out: ProjectChange = { project: null, months: await programMonths(db, wpId) };
+    return c.json(out);
+  });
+
+  /** GL account → work programs → projects, for one budget year. */
+  app.get('/api/projects-by-gl', async (c) => {
+    const db = c.get('db');
+    const year = toYear(c.req.query('year') ?? new Date().getUTCFullYear());
+    const dept = c.req.query('departmentId');
+    const fid = await fieldId(db);
+    const gls = await db.query('select code, name, active, has_projects from gl_accounts where has_projects order by code');
+    const programs = await db.query(
+      `select w.id, w.name, w.department_id, w.gl_code, w.rkap, ${REAL_SQL} as realization
+       from work_programs w left join gl_accounts g on g.code = w.gl_code
+       where w.field_id = $1 and w.year = $2 and ($3::int is null or w.department_id = $3)
+         and (coalesce(g.has_projects, false) or exists (select 1 from wp_projects p where p.work_program_id = w.id))
+       order by w.gl_code, w.name`,
+      [fid, year, dept ? toInt(dept, 'Department') : null],
+    );
+    const ids = programs.map((r) => num(r.id));
+    const projects = ids.length ? await db.query(`${PROJECT_SELECT} where p.work_program_id = any($1::int[]) order by p.work_program_id, p.id`, [ids]) : [];
+    const known = new Set(gls.map((g) => String(g.code)));
+    // a program whose GL was un-ticked but still has projects keeps showing under its GL
+    const extra = [...new Set(programs.map((p) => String(p.gl_code ?? '')).filter((g) => g && !known.has(g)))];
+    const extraGl = extra.length ? await db.query('select code, name, active, has_projects from gl_accounts where code = any($1::text[])', [extra]) : [];
+    const out: ProjectsByGl = {
+      year,
+      glAccounts: [...gls, ...extraGl].map(glOut),
+      programs: programs.map((r) => ({ id: num(r.id), name: String(r.name), departmentId: num(r.department_id), glCode: String(r.gl_code ?? ''), rkap: num(r.rkap), realization: round2(num(r.realization)) })),
+      projects: projects.map(projectOut),
+    };
+    return c.json(out);
+  });
+
   // ----- CAPEX S-curve schedule -----
   async function scheduleData(db: Db, cur: Record<string, unknown>): Promise<ScheduleData> {
     const wbs = (cur.wbs_code as string | null)?.trim();
@@ -755,8 +902,8 @@ export function createApp(makeDb: (env: Env) => Db, opts: { secureCookies?: bool
 
   // ----- GL accounts -----
   app.get('/api/gl-accounts', async (c) => {
-    const rows = await c.get('db').query('select code, name, active from gl_accounts order by code');
-    return c.json(rows.map((g): GlAccount => ({ code: String(g.code), name: String(g.name), active: !!g.active })));
+    const rows = await c.get('db').query('select code, name, active, has_projects from gl_accounts order by code');
+    return c.json(rows.map(glOut));
   });
 
   app.post('/api/gl-accounts', async (c) => {
@@ -765,16 +912,17 @@ export function createApp(makeDb: (env: Env) => Db, opts: { secureCookies?: bool
     const b = await body(c);
     const code = toText(b.code, 'GL code', 40, true);
     const name = toText(b.name, 'GL name', 200);
+    const hasProjects = b.hasProjects === true;
     try {
       await c.get('db').batch([
-        { text: 'insert into gl_accounts (code, name) values ($1, $2)', params: [code, name] },
-        audit(user.id, 'create', 'gl_account', code, { name }),
+        { text: 'insert into gl_accounts (code, name, has_projects) values ($1, $2, $3)', params: [code, name, hasProjects] },
+        audit(user.id, 'create', 'gl_account', code, { name, hasProjects }),
       ]);
     } catch (e) {
       if (isUniqueViolation(e)) throw new HttpError(409, 'This GL code already exists');
       throw e;
     }
-    return c.json({ code, name, active: true }, 201);
+    return c.json({ code, name, active: true, hasProjects }, 201);
   });
 
   app.put('/api/gl-accounts/:code', async (c) => {
@@ -784,12 +932,13 @@ export function createApp(makeDb: (env: Env) => Db, opts: { secureCookies?: bool
     const b = await body(c);
     const name = toText(b.name, 'GL name', 200);
     const active = b.active !== false;
+    const hasProjects = b.hasProjects === true;
     const [r] = await c.get('db').batch([
-      { text: 'update gl_accounts set name = $2, active = $3 where code = $1 returning code', params: [code, name, active] },
-      audit(user.id, 'update', 'gl_account', code, { name, active }),
+      { text: 'update gl_accounts set name = $2, active = $3, has_projects = $4 where code = $1 returning code', params: [code, name, active, hasProjects] },
+      audit(user.id, 'update', 'gl_account', code, { name, active, hasProjects }),
     ]);
     if (!r.length) throw new HttpError(404, 'GL account not found');
-    return c.json({ code, name, active });
+    return c.json({ code, name, active, hasProjects });
   });
 
   // ----- users (admin) -----

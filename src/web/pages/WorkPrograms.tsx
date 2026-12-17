@@ -4,6 +4,7 @@ import { api, ApiError, qs } from '../api';
 import { useApp, yearOptions } from '../state';
 import { MONTHS, codeOf, type ScheduleData, type WorkProgram, type WorkProgramInput, type WpType } from '../../shared/types';
 import { ScheduleEditor, scheduleFormFrom, type ScheduleForm } from '../components/SCurve';
+import { ProjectsSection } from '../components/Projects';
 import { isMonthKey } from '../../shared/scurve';
 import { dateTime, pct, pctNum, usd0, usd2 } from '../format';
 import { MoneyInput, TypeBadge, TypeChips, YearSelect } from '../components/Controls';
@@ -181,6 +182,15 @@ function Editor({ id, defaultDept, defaultYear, onClose, onSaved, onDeleted, nex
   const liveCost: Record<string, number> = { ...sched.cost };
   form.months.forEach((v, i) => { const k = `${form.year}-${String(i + 1).padStart(2, '0')}`; if (v == null) delete liveCost[k]; else liveCost[k] = v; });
   const liveBudgetDefault = Math.max(0, sched.budgetDefault - (orig && orig.year === form.year ? orig.rkap : 0) + form.rkap);
+  // Project worklist: OPEX programs whose (saved) GL account has a worklist
+  const projectsOn = !!orig && orig.type === 'OPEX' && !!meta.glAccounts.find((g) => g.code === orig.glCode && g.hasProjects);
+  const onProjectMonths = (server: (number | null)[]) => {
+    if (!orig) return;
+    // apply the change the API made to each month, keeping any unsaved edits in the form
+    const delta = server.map((v, i) => Math.round(((v ?? 0) - (orig.months[i] ?? 0)) * 100) / 100);
+    setForm((f) => (f ? { ...f, months: f.months.map((v, i) => { if (!delta[i]) return v; const n = Math.round(((v ?? 0) + delta[i]) * 100) / 100; return n === 0 ? null : n; }) } : f));
+    setOrig({ ...orig, months: server, realization: Math.round(server.reduce<number>((a, b) => a + (b ?? 0), 0) * 100) / 100 });
+  };
   const scheduleValid = isMonthKey(schedForm.start) && isMonthKey(schedForm.finish) && schedForm.finish >= schedForm.start;
   const warnings: string[] = [];
   if (form.prognosis > form.rkap) warnings.push('Prognosis is above RKAP');
@@ -285,6 +295,12 @@ function Editor({ id, defaultDept, defaultYear, onClose, onSaved, onDeleted, nex
           <label className="field"><span>Remarks</span>
             <textarea rows={3} value={form.remarks} onChange={(e) => set('remarks', e.target.value)} maxLength={2000} />
           </label>
+          {projectsOn && orig && (
+            <ProjectsSection programId={orig.id} year={orig.year} rkap={orig.rkap} realization={orig.realization} editable={editable} onMonths={onProjectMonths} />
+          )}
+          {!isCapex && orig && !projectsOn && meta.glAccounts.find((g) => g.code === form.glCode && g.hasProjects) && (
+            <p className="note">Save first: this GL account has a project worklist, which appears once the work program is saved with it.</p>
+          )}
           {isCapex && (
             <ScheduleEditor
               value={schedForm}

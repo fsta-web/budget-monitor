@@ -23,6 +23,47 @@ export interface GlAccount {
   code: string;
   name: string;
   active: boolean;
+  /** work programs on this GL keep a project worklist */
+  hasProjects: boolean;
+}
+
+export type ProjectStatus = 'ON_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+export const PROJECT_STATUS: Record<ProjectStatus, string> = { ON_PROGRESS: 'On progress', COMPLETED: 'Completed', CANCELLED: 'Cancelled' };
+
+export interface Project {
+  id: number;
+  workProgramId: number;
+  name: string;
+  status: ProjectStatus;
+  budget: number;
+  cost: number;
+  /** 1-12: month of the program's budget year the cost is added to */
+  costMonth: number;
+  remarks: string;
+  updatedAt: string;
+  updatedBy: string | null;
+}
+
+export interface ProjectInput {
+  name: string;
+  status: ProjectStatus;
+  budget: number;
+  cost: number;
+  costMonth: number;
+  remarks: string;
+}
+
+/** Result of a project change: the program's months after the realization was adjusted. */
+export interface ProjectChange {
+  project: Project | null;
+  months: (number | null)[];
+}
+
+export interface ProjectsByGl {
+  year: number;
+  glAccounts: GlAccount[];
+  programs: { id: number; name: string; departmentId: number; glCode: string; rkap: number; realization: number }[];
+  projects: Project[];
 }
 
 export interface Meta {

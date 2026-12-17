@@ -12,6 +12,7 @@ import { UploadPage } from './pages/Upload';
 import { UsersPage } from './pages/Users';
 import { GlAccountsPage } from './pages/GlAccounts';
 import { ActivityPage } from './pages/Activity';
+import { ProjectsByGlPage } from './pages/ProjectsByGl';
 import { Icon } from './components/Icon';
 
 export function App() {
@@ -48,6 +49,7 @@ function Shell() {
   const links: { to: string; label: string; icon: Parameters<typeof Icon>[0]['name']; admin?: boolean }[] = [
     { to: '/', label: 'Dashboard', icon: 'chart' },
     { to: '/work-programs', label: 'Work programs', icon: 'list' },
+    { to: '/projects', label: 'Projects by GL', icon: 'folder' },
     { to: '/upload', label: 'Upload spreadsheet', icon: 'upload' },
     { to: '/gl-accounts', label: 'GL accounts', icon: 'book' },
     { to: '/users', label: 'Users', icon: 'users', admin: true },
@@ -85,6 +87,7 @@ function Shell() {
           <Route path="/" element={<DashboardPage />} />
           <Route path="/departments/:id" element={<DepartmentPage />} />
           <Route path="/work-programs" element={<WorkProgramsPage />} />
+          <Route path="/projects" element={<ProjectsByGlPage />} />
           <Route path="/upload" element={<UploadPage />} />
           <Route path="/gl-accounts" element={<GlAccountsPage />} />
           <Route path="/users" element={me.role === 'admin' ? <UsersPage /> : <Navigate to="/" />} />

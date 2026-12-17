@@ -6,7 +6,7 @@ import pg from 'pg';
 import { createApp } from '../src/worker/app';
 import type { Db } from '../src/worker/db';
 import { buildTemplate, parseWorkbook } from '../src/shared/xlsx';
-import type { DashboardData, DepartmentSummary, Meta, ScheduleData, UploadPlan, WorkProgram } from '../src/shared/types';
+import type { DashboardData, DepartmentSummary, Meta, ProjectChange, ProjectsByGl, ScheduleData, UploadPlan, WorkProgram } from '../src/shared/types';
 import { autoPlan, buildCurve, curveStatus, monthRange } from '../src/shared/scurve';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -314,6 +314,49 @@ async function main() {
     // spreadsheet "GL / WBS No." column goes to the WBS for CAPEX rows
     const up = await planner.post<UploadPlan>('/api/upload/apply', { year: 2027, departmentId: prod(), addNew: false, rows: [{ row: 5, name: 'Flowline replacement Cluster 3', code: 'C.26.PRD.001-A' }] });
     assert.deepEqual(up.data.matched[0].changes.map((c) => c.field), ['wbsCode']);
+  });
+
+  await test('projects: cost goes into realization, moves with the month, comes out on delete', async () => {
+    assert.equal((await planner.post('/api/gl-accounts', { code: '6001014250', name: 'Construction Service', hasProjects: true })).status, 403);
+    assert.equal((await admin.post('/api/gl-accounts', { code: '6001014250', name: 'Construction Service', hasProjects: true })).status, 201);
+    assert.equal((await admin.post('/api/gl-accounts', { code: '6001008100', name: 'Employee Travel Expense' })).status, 201);
+    const list = (await planner.get<WorkProgram[]>(`/api/work-programs?year=2026&departmentId=${prod()}`)).data;
+    const wp = list.find((w) => w.name === 'Perbaikan Tangga dan Walkway Instalasi produksi')!;
+    const travel = list.find((w) => w.name === 'Biaya Perjalanan Dinas PO')!;
+    assert.equal((await planner.put(`/api/work-programs/${wp.id}`, { ...wp, glCode: '6001014250', months: [null, null, 500] })).status, 200);
+    assert.equal((await planner.put(`/api/work-programs/${travel.id}`, { ...travel, glCode: '6001008100' })).status, 200);
+    // not a project GL → refused
+    assert.equal((await planner.post(`/api/work-programs/${travel.id}/projects`, { name: 'X', costMonth: 1 })).status, 400);
+    const a = await planner.post<ProjectChange>(`/api/work-programs/${wp.id}/projects`, { name: 'Pembuatan walkway area A', status: 'COMPLETED', budget: 12000, cost: 10000, costMonth: 3 });
+    assert.equal(a.status, 201, JSON.stringify(a.data));
+    assert.equal(a.data.months[2], 10500); // 500 typed by hand + 10,000 project
+    const b = await planner.post<ProjectChange>(`/api/work-programs/${wp.id}/projects`, { name: 'Pengecatan walkway area B', budget: 3000, cost: 2500, costMonth: 3 });
+    assert.equal(b.data.months[2], 13000);
+    assert.equal(b.data.project!.status, 'ON_PROGRESS');
+    const moved = await planner.put<ProjectChange>(`/api/projects/${a.data.project!.id}`, { name: 'Pembuatan walkway area A', status: 'COMPLETED', budget: 12000, cost: 9000, costMonth: 4 });
+    assert.equal(moved.status, 200, JSON.stringify(moved.data));
+    assert.equal(moved.data.months[2], 3000);
+    assert.equal(moved.data.months[3], 9000);
+    const del = await planner.del<ProjectChange>(`/api/projects/${b.data.project!.id}`);
+    assert.equal(del.data.months[2], 500);
+    const del2 = await planner.del<ProjectChange>(`/api/projects/${a.data.project!.id}`);
+    assert.equal(del2.data.months[3], null); // back to "not entered"
+    const again = await planner.post<ProjectChange>(`/api/work-programs/${wp.id}/projects`, { name: 'Pembuatan walkway area A', status: 'COMPLETED', budget: 12000, cost: 10000, costMonth: 3 });
+    assert.equal((await planner.post(`/api/work-programs/${wp.id}/projects`, { name: 'Bad', status: 'DONE', costMonth: 3 })).status, 400);
+    assert.equal((await planner.post(`/api/work-programs/${wp.id}/projects`, { name: 'Bad', costMonth: 13 })).status, 400);
+    assert.equal((await planner.post(`/api/work-programs/${wp.id}/projects`, { name: 'Bad', cost: -1, costMonth: 2 })).status, 400);
+    // another department's program: planner may not add projects
+    const m = await admin.post<WorkProgram>('/api/work-programs', { departmentId: maint(), year: 2026, type: 'OPEX', name: 'Facility repairs', glCode: '6001014250', rkap: 5000, months: [] });
+    assert.equal((await planner.post(`/api/work-programs/${m.data.id}/projects`, { name: 'Roof', costMonth: 1 })).status, 403);
+    // GL → program → project view
+    const g = (await planner.get<ProjectsByGl>('/api/projects-by-gl?year=2026')).data;
+    assert.deepEqual(g.glAccounts.map((x) => x.code), ['6001014250']);
+    assert.deepEqual(g.programs.map((x) => x.name).sort(), ['Facility repairs', 'Perbaikan Tangga dan Walkway Instalasi produksi']);
+    assert.deepEqual(g.projects.map((x) => x.name), ['Pembuatan walkway area A']);
+    assert.equal(g.programs.find((x) => x.id === wp.id)!.realization, 10500);
+    assert.equal(again.status, 201);
+    // deleting the work program removes its projects too
+    assert.equal((await admin.del(`/api/work-programs/${m.data.id}`)).status, 200);
   });
 
   await test('admin manages users; planner cannot', async () => {
